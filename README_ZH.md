@@ -78,7 +78,3 @@ MIT License —— 详见 [LICENSE](LICENSE)。
 ## 制作说明
 
 本 Mod 使用 **DeepSeek** 辅助制作。原始游戏内设计、测试和发布由 **EterTaIn9_** 完成。
-
-## 发布到 Steam 创意工坊（维护者说明）
-
-仓库根目录同时也是扩展文件夹。仓库中附带了预先构建的 `ext_01.cat` / `ext_01.dat`，用于创意工坊上传，因为 `WorkshopTool.exe` 只上传 `.cat`/`.dat`、`content.xml` 以及少数其他允许的文件类型；README、图片和许可证保留在仓库中。上传步骤和仅英文的创意工坊介绍见 [WORKSHOP.md](WORKSHOP.md)。

@@ -78,7 +78,3 @@ MIT License — see [LICENSE](LICENSE).
 ## Development note
 
 This mod was created with the assistance of **DeepSeek**. The original in-game design, testing, and release are by **EterTaIn9_**.
-
-## Publishing to Steam Workshop (maintainer notes)
-
-The repository root is also the extension folder. A prebuilt `ext_01.cat` / `ext_01.dat` is included for Workshop upload because `WorkshopTool.exe` only uploads `.cat`/`.dat` files, `content.xml`, and certain other allowed file types; README, images, and the license stay in the repository. See [WORKSHOP.md](WORKSHOP.md) for the upload guide and the English-only Workshop description.
