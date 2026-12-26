@@ -1,0 +1,636 @@
+<?xml version="1.0" encoding="utf-8"?>
+<aiscript name="order.claim.inrange" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="aiscripts.xsd" version="2">
+  <order id="ClaimInRange" name="{7753190,1001}" description="{7753190,1002}" category="navigation" allowinloop="false">
+    <params>
+      <param name="destination" required="true" type="position" text="{1041, 10158}" comment="Center of area in which unmanned ships will be claimed. Position">
+        <input_param name="class" value="class.sector"/>
+      </param>
+      <param name="radius" type="length" default="this.ship.maxradarrange" text="{1041, 10093}" comment="Radius">
+        <input_param name="min" value="1km"/>
+        <input_param name="max" value="350km"/>
+        <input_param name="step" value="1km"/>
+      </param>
+      <param name="debugchance" type="bool" default="0" advanced="true" text="{1041, 10086}" comment="Print debug output">
+        <input_param name="truevalue" value="100"/>
+      </param>
+    </params>
+    <requires>
+      <match shiptype="shiptype.lasertower" negate="true"/>
+      <match class="class.spacesuit" negate="true"/>
+    </requires>
+    <location object="$destination.{1}" position="$destination.{2}" radius="$radius"/>
+  </order>
+  <interrupts>
+    <handler ref="SectorChangeHandler"/>
+    <handler ref="TargetInvalidHandler"/>
+    <handler ref="AttackHandler"/>
+    <handler ref="MissileLockHandler"/>
+    <handler ref="ScannedHandler"/>
+    <handler ref="InspectedHandler"/>
+    <handler ref="ResupplyHandler"/>
+    <handler ref="TideHandler"/>
+  </interrupts>
+  <init>
+    <do_if value="$destination.{1}.isclass.sector">
+      <set_value name="$targetsector" exact="$destination.{1}"/>
+    </do_if>
+    <do_elseif value="$destination.{1}.isclass.zone">
+      <do_if value="$destination.{1}.isclass.highway">
+        <debug_text text="'%1 (%2) was sent to claim ships inside a highway. This is not supported. Destination Space: %3 (%4), Position: %5'.[this.assignedcontrolled.knownname, this.assignedcontrolled, $destination.{1}.knownname, $destination.{1}, $destination.{2}]" filter="error"/>
+        <cancel_order order="this.assignedcontrolled.order"/>
+      </do_if>
+      <do_elseif value="$destination.{1}.sector">
+        <set_value name="$targetsector" exact="$destination.{1}.sector"/>
+        <create_position name="$position" space="$targetsector" value="$destination.{2}" object="$destination.{1}"/>
+      </do_elseif>
+      <do_else>
+        <debug_text text="'Zone is not in a sector and is not a highway. Destination Space: %1 (%2), Position: %3'.[$destination.{1}.knownname, $destination.{1}, $destination.{2}]" filter="error"/>
+        <cancel_order order="this.assignedcontrolled.order"/>
+      </do_else>
+    </do_elseif>
+    <do_else>
+      <debug_text text="'Input destination is not in a valid space. Destination Space: %1 (%2), Position: %3'.[$destination.{1}.knownname, $destination.{1}, $destination.{2}]" filter="error"/>
+      <cancel_order order="this.assignedcontrolled.order"/>
+    </do_else>
+    <set_value name="$position" exact="$destination.{2}"/>
+  </init>
+  <patch sinceversion="1">
+    <!-- Keep the in-flight pod of an order saved by version 1 tracked. -->
+    <do_if value="not $attempts?">
+      <set_value name="$attempts" exact="table[]"/>
+      <do_if value="@$target and @$pod">
+        <set_value name="$attempts.{$target}" exact="table[$pod = $pod, $time = player.age]"/>
+      </do_if>
+    </do_if>
+  </patch>
+  <attention min="unknown">
+    <actions>
+      <set_value name="$attempts" exact="table[]"/>
+
+      <label name="start"/>
+
+      <do_if value="not this.assignedcontrolled.people.{entityrole.marine}.count">
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{7753190, 1003}"/>
+        </do_if>
+        <debug_text text="'no marines aboard. unable to claim.'" chance="$debugchance"/>
+        <resume label="finish"/>
+      </do_if>
+
+      <!-- Return to the nominated area before looking for targets. -->
+      <do_if value="(this.sector != $targetsector) or (this.assignedcontrolled.distanceto.[$targetsector, $position] gt $radius)">
+        <debug_text text="'%s %s %s moving to claim area %s %s.'.[this.assignedcontrolled.idcode, this.assignedcontrolled.knownname, this.assignedcontrolled, $targetsector.knownname, $position]" chance="$debugchance"/>
+        <run_script name="'move.generic'" result="$movesuccess">
+          <param name="destination" value="$targetsector"/>
+          <param name="position" value="$position"/>
+          <param name="debugchance" value="$debugchance"/>
+        </run_script>
+        <do_if value="not $movesuccess">
+          <do_if value="@this.assignedcontrolled.order.isrunning">
+            <set_order_failed order="this.assignedcontrolled.order" text="{1045, 101}" comment="Unable to reach destination."/>
+          </do_if>
+          <debug_text text="'Unable to reach claim area. Aborting.'" chance="$debugchance"/>
+          <resume label="finish"/>
+        </do_if>
+      </do_if>
+
+      <label name="scan"/>
+
+      <do_if value="not $attempts?">
+        <set_value name="$attempts" exact="table[]"/>
+      </do_if>
+
+      <find_ship groupname="$targets" space="$targetsector" owner="faction.ownerless" class="class.ship" checkoperational="true" docked="false" sortbydistanceto="this.assignedcontrolled" sortdescending="false" multiple="true">
+        <match class="class.ship_xs" negate="true"/>
+        <match_distance max="$radius" value="$position" space="$targetsector"/>
+      </find_ship>
+      <do_for_each name="$loctarget" in="$targets" reverse="true">
+        <do_if value="not $loctarget.exists or not $loctarget.isoperational or ($targetsector != $loctarget.sector) or not $loctarget.canbeclaimed or ($loctarget.owner != faction.ownerless) or $loctarget.pilot or $loctarget.people.count or $loctarget.isclass.ship_xs">
+          <remove_from_group group="$targets" object="$loctarget"/>
+        </do_if>
+      </do_for_each>
+      <debug_text text="'%s %s %s found %s claimable ships in range.'.[this.assignedcontrolled.idcode, this.assignedcontrolled.knownname, this.assignedcontrolled, @$targets.count]" chance="$debugchance"/>
+      <do_if value="not @$targets.count">
+        <resume label="finish"/>
+      </do_if>
+
+      <!-- Forget attempts for ships that are gone, claimed or outside the area. -->
+      <set_value name="$attemptkeys" exact="$attempts.keys.list"/>
+      <do_for_each name="$attempttarget" in="$attemptkeys">
+        <do_if value="not $attempttarget.exists or not $targets.indexof.{$attempttarget}">
+          <remove_value name="$attempts.{$attempttarget}"/>
+        </do_if>
+      </do_for_each>
+
+      <!-- Refresh pod state; a lost pod becomes eligible for a retry. -->
+      <set_value name="$haspending" exact="false"/>
+      <do_for_each name="$loctarget" in="$targets">
+        <do_if value="$attempts.{$loctarget}?">
+          <set_value name="$attempt" exact="$attempts.{$loctarget}"/>
+          <do_if value="@$attempt.$pod and $attempt.$pod.exists and ((player.age - $attempt.$time) lt 10min)">
+            <set_value name="$haspending" exact="true"/>
+          </do_if>
+          <do_else>
+            <do_if value="not $attempt.$lostat?">
+              <set_value name="$attempt.$lostat" exact="player.age"/>
+            </do_if>
+            <set_value name="$attempt.$pod" exact="null"/>
+          </do_else>
+        </do_if>
+      </do_for_each>
+
+      <set_value name="$fastmode" exact="if global.$ClaimInRangeFastMode? then global.$ClaimInRangeFastMode else 0"/>
+      <debug_text text="'%s %s %s mode fast=%s targets=%s pending=%s.'.[this.assignedcontrolled.idcode, this.assignedcontrolled.knownname, this.assignedcontrolled, $fastmode, @$targets.count, $haspending]" chance="$debugchance"/>
+
+      <!-- Slow mode: wait for the current claim pod before choosing another target. -->
+      <do_if value="not $fastmode and $haspending">
+        <resume label="waitclaim"/>
+      </do_if>
+
+      <!-- No marine is only fatal once all in-flight pods have resolved. -->
+      <do_if value="not this.assignedcontrolled.people.{entityrole.marine}.count">
+        <do_if value="$haspending">
+          <resume label="waitclaim"/>
+        </do_if>
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{7753190, 1003}"/>
+        </do_if>
+        <debug_text text="'no marines aboard. unable to claim.'" chance="$debugchance"/>
+        <resume label="finish"/>
+      </do_if>
+
+      <set_value name="$target" exact="null"/>
+      <do_for_each name="$loctarget" in="$targets">
+        <do_if value="not @$target">
+          <set_value name="$eligible" exact="true"/>
+          <do_if value="$attempts.{$loctarget}?">
+            <set_value name="$attempt" exact="$attempts.{$loctarget}"/>
+            <do_if value="@$attempt.$pod">
+              <set_value name="$eligible" exact="false"/>
+            </do_if>
+            <do_elseif value="$fastmode and @$attempt.$lostat and ((player.age - $attempt.$lostat) lt 1min)">
+              <set_value name="$eligible" exact="false"/>
+            </do_elseif>
+          </do_if>
+          <do_if value="$eligible">
+            <set_value name="$target" exact="$loctarget"/>
+          </do_if>
+        </do_if>
+      </do_for_each>
+      <do_if value="not @$target">
+        <resume label="waitclaim"/>
+      </do_if>
+
+      <!-- Claim range is the ship's radar range. Approach first when the target is outside it. -->
+      <do_if value="(this.sector != $target.sector) or (this.assignedcontrolled.distanceto.{$target} gt this.assignedcontrolled.maxradarrange)">
+        <debug_text text="'%s %s %s moving closer to %s %s %s for claim.'.[this.assignedcontrolled.idcode, this.assignedcontrolled.knownname, this.assignedcontrolled, @$target.idcode, $target.knownname, $target]" chance="$debugchance"/>
+        <run_script name="'move.generic'" result="$movesuccess">
+          <param name="destination" value="$target"/>
+          <param name="debugchance" value="$debugchance"/>
+        </run_script>
+        <do_if value="not $target.exists or not $target.isoperational or not $target.canbeclaimed or ($target.owner != faction.ownerless) or $target.pilot or $target.people.count or ($targetsector != $target.sector) or ($target.distanceto.[$targetsector, $position] gt $radius)">
+          <debug_text text="'claim target changed or left the area while approaching.'" chance="$debugchance"/>
+          <resume label="scan"/>
+        </do_if>
+        <do_if value="not $movesuccess">
+          <do_if value="@this.assignedcontrolled.order.isrunning">
+            <set_order_failed order="this.assignedcontrolled.order" text="{1045, 101}" comment="Unable to reach destination."/>
+          </do_if>
+          <debug_text text="'Unable to reach claim target. Aborting.'" chance="$debugchance"/>
+          <resume label="finish"/>
+        </do_if>
+      </do_if>
+
+      <do_if value="not $target.exists or not $target.isoperational or not $target.canbeclaimed or ($target.owner != faction.ownerless) or $target.pilot or $target.people.count">
+        <resume label="scan"/>
+      </do_if>
+      <do_if value="(this.sector != $target.sector) or (this.assignedcontrolled.distanceto.{$target} gt this.assignedcontrolled.maxradarrange)">
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{1045, 101}" comment="Unable to reach destination."/>
+        </do_if>
+        <debug_text text="'target is still outside claim range.'" chance="$debugchance"/>
+        <resume label="finish"/>
+      </do_if>
+
+      <do_if value="this.assignedcontrolled.dock">
+        <undock ship="this.assignedcontrolled"/>
+        <wait exact="2s"/>
+      </do_if>
+
+      <!-- Launch the same boarding pod a marine claim uses. -->
+      <set_value name="$marinetemplate" exact="this.assignedcontrolled.people.{entityrole.marine}.list.random"/>
+      <find_npc_waypoint name="$slot" object="this.assignedcontrolled" tags="tag.npctransport"/>
+      <do_if value="not $marinetemplate or not $slot">
+        <debug_text text="'No marine or boarding slot available. target: %s %s %s'.[@$target.idcode, $target.knownname, $target]" filter="error"/>
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{7753190, 1004}"/>
+        </do_if>
+        <resume label="finish"/>
+      </do_if>
+      <create_npc_from_template name="$marine" object="this.assignedcontrolled" slot="$slot" template="$marinetemplate" owner="this.trueowner"/>
+      <do_if value="not $marine">
+        <debug_text text="'Failed to create marine from template: %s'.[$marinetemplate]" filter="error"/>
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{7753190, 1004}"/>
+        </do_if>
+        <resume label="finish"/>
+      </do_if>
+      <remove_npc_template object="this.assignedcontrolled" template="$marinetemplate"/>
+      <create_ship name="$pod" macro="ship_gen_xs_boardingpod_01_a_macro" zone="this.assignedcontrolled.zone">
+        <owner exact="this.trueowner" overridenpc="true"/>
+        <safepos object="this.assignedcontrolled" z="-1m" allowyaxis="true"/>
+      </create_ship>
+      <do_if value="not $pod">
+        <debug_text text="'Failed to create claim pod for target: %s %s %s.'.[@$target.idcode, $target.knownname, $target]" filter="error"/>
+        <do_if value="@this.assignedcontrolled.order.isrunning">
+          <set_order_failed order="this.assignedcontrolled.order" text="{7753190, 1004}"/>
+        </do_if>
+        <resume label="finish"/>
+      </do_if>
+      <assign_control_entity actor="$marine" object="$pod" post="controlpost.aipilot" transfer="true" init="true"/>
+      <start_script name="'move.claim'" object="$marine">
+        <param name="target" value="$target"/>
+        <param name="oldrole" value="entityrole.marine"/>
+        <param name="recycle" value="false"/>
+        <param name="debugchance" value="$debugchance"/>
+      </start_script>
+      <set_value name="$attempts.{$target}" exact="table[$pod = $pod, $time = player.age]"/>
+      <debug_text text="'%s %s %s sent a claim pod to %s %s %s.'.[this.assignedcontrolled.idcode, this.assignedcontrolled.knownname, this.assignedcontrolled, @$target.idcode, $target.knownname, $target]" chance="$debugchance"/>
+
+      <!-- Fast mode returns immediately to pick the next target. Slow mode returns to the pending wait below. -->
+      <wait min="500ms" max="1s"/>
+      <resume label="scan"/>
+
+      <label name="waitclaim"/>
+      <wait min="2s" max="5s"/>
+      <resume label="scan"/>
+
+      <label name="finish"/>
+      <wait exact="1ms" comment="Allow order events to fire before the order finishes."/>
+    </actions>
+  </attention>
+</aiscript>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/icons">
+    <icon name="order_claiminrange" texture="assets\textures\ui\order\order_board.tga" height="32" width="32"></icon>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<mdscript name="ClaimInRangeMenu" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+    <cue name="Init">
+      <actions>
+        <do_if value="not global.$ClaimInRangeFastMode?">
+          <set_value name="global.$ClaimInRangeFastMode" exact="0"/>
+        </do_if>
+      </actions>
+    </cue>
+    <cue name="Register_Options" instantiate="true">
+      <conditions>
+        <event_cue_signalled cue="md.Simple_Menu_Options.Reloaded"/>
+      </conditions>
+      <actions>
+        <do_if value="not global.$ClaimInRangeFastMode?">
+          <set_value name="global.$ClaimInRangeFastMode" exact="0"/>
+        </do_if>
+        <signal_cue_instantly
+          cue="md.Simple_Menu_Options.Register_Option"
+          param="table[
+            $category  = {7753190, 1001},
+            $id        = 'claim_in_range_fast_mode',
+            $name      = {7753190, 1010},
+            $mouseover = {7753190, 1011},
+            $default   = 0,
+            $type      = 'button',
+            $callback  = On_Option_Change,
+            ]"/>
+      </actions>
+    </cue>
+    <cue name="On_Option_Change" instantiate="true" namespace="this">
+      <conditions>
+        <event_cue_signalled/>
+      </conditions>
+      <actions>
+        <set_value name="global.$ClaimInRangeFastMode" exact="if (event.param.$value == 1 or event.param.$value == true) then 1 else 0"/>
+      </actions>
+    </cue>
+    <cue name="Add_Interact_Actions" instantiate="true">
+      <conditions>
+        <event_cue_signalled cue="md.Interact_Menu_API.Get_Actions"/>
+      </conditions>
+      <actions>
+        <do_if value="event.param.$selectedplayerships?">
+          <do_if value="typeof event.param.$selectedplayerships == datatype.list">
+            <do_if value="event.param.$selectedplayerships.count == 1">
+              <do_if value="event.param.$hasPlayerShipPilot">
+                <do_if value="event.param.$object?">
+                  <do_if value="event.param.$object.isclass.{class.sector}">
+                    <do_if value="event.param.$offsetcomponent?">
+                      <do_if value="event.param.$offset?">
+                        <signal_cue_instantly
+                          cue="md.Interact_Menu_API.Add_Action"
+                          param="table[
+                            $id        = 'claim_in_range',
+                            $section   = 'selected_orders',
+                            $text      = {7753190, 1001},
+                            $icon      = 'order_claiminrange',
+                            $mouseover = {7753190, 1002},
+                            $callback  = On_ClaimInRange,
+                            ]"/>
+                      </do_if>
+                    </do_if>
+                  </do_if>
+                </do_if>
+              </do_if>
+            </do_if>
+          </do_if>
+        </do_if>
+      </actions>
+    </cue>
+    <cue name="On_ClaimInRange" instantiate="true" namespace="this">
+      <conditions>
+        <event_cue_signalled/>
+      </conditions>
+      <actions>
+        <set_value name="$sector" exact="event.param.$offsetcomponent"/>
+        <set_value name="$pos" exact="event.param.$offset"/>
+        <do_for_each name="$ship" in="event.param.$selectedplayerships">
+          <do_if value="@$ship">
+            <do_if value="$ship.isoperational">
+              <do_if value="$ship.isclass.{class.ship}">
+                <do_if value="$ship.pilot">
+                  <do_if value="$sector?">
+                    <do_if value="$pos?">
+                      <create_order object="$ship" id="'ClaimInRange'">
+                        <param name="destination" value="[$sector, $pos]"/>
+                      </create_order>
+                    </do_if>
+                  </do_if>
+                </do_if>
+              </do_if>
+            </do_if>
+          </do_if>
+        </do_for_each>
+      </actions>
+    </cue>
+  </cues>
+</mdscript>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="范围接管" descr="范围接管" voice="no">
+      <t id="1001">范围接管</t>
+      <t id="1002">使用陆战队接管所选区域内的无人飞船；目标超出接管距离时会自动靠近。</t>
+      <t id="1003">船上没有可用的陆战队来接管范围内的飞船。</t>
+      <t id="1004">无法发射分离舱。</t>
+      <t id="1010">快速接管模式</t>
+      <t id="1011">开启：不等待当前接管完成，持续向范围内的无主飞船发射分离舱；未正常接管的飞船会在 1 分钟后重试。关闭：等待当前接管完成后再处理下一艘。</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="範圍接管" descr="範圍接管" voice="no">
+      <t id="1001">範圍接管</t>
+      <t id="1002">使用陸戰隊接管所選區域內的無人飛船；目標超出接管距離時會自動靠近。</t>
+      <t id="1003">船上沒有可用的陸戰隊來接管範圍內的飛船。</t>
+      <t id="1004">無法發射分離艙。</t>
+      <t id="1010">快速接管模式</t>
+      <t id="1011">開啟：不等待目前接管完成，持續向範圍內的無主飛船發射分離艙；未正常接管的飛船會在 1 分鐘後重試。關閉：等待目前接管完成後再處理下一艘。</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>
+<?xml version="1.0" encoding="UTF-8"?>
+<addon name="claim_in_range_map" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../ui/core/addon.xsd">
+  <environment type="menus">
+    <file name="ui/claim_in_range_map.lua"/>
+    <dependency name="ego_detailmonitor"/>
+  </environment>
+</addon>
+local ffi = require("ffi")
+local C = ffi.C
+
+local menu = Helper.getMenu("MapMenu")
+if menu and not menu.claim_in_range_drag_wrapped then
+    menu.claim_in_range_drag_wrapped = true
+
+    local origMouseDown = menu.onRenderTargetMouseDown
+    menu.onRenderTargetMouseDown = function(modified)
+        origMouseDown(modified)
+
+        if (menu.orderdrag == nil) and (menu.mode ~= "orderparam_object") and (menu.mode ~= "orderparam_position") then
+            local pickedorder = ffi.new("Order")
+            local isintermediate = ffi.new("bool[1]", 0)
+            local pickedordercomponent = C.GetPickedMapOrder(menu.holomap, pickedorder, isintermediate)
+
+            if (pickedordercomponent ~= 0) and (not isintermediate[0]) and GetComponentData(ConvertStringTo64Bit(tostring(pickedordercomponent)), "isplayerowned") then
+                local orderdef = ffi.new("OrderDefinition")
+                if C.GetOrderDefinition(orderdef, pickedorder.orderdef) and (ffi.string(orderdef.id) == "ClaimInRange") then
+                    local orderidx = (tonumber(pickedorder.queueidx) == 0) and "default" or tonumber(pickedorder.queueidx)
+                    local orderparams = GetOrderParams(ConvertStringToLuaID(tostring(pickedordercomponent)), orderidx)
+                    if next(orderparams) and orderparams[1] and (orderparams[1].type == "position") and orderparams[1].value then
+                        -- Reuse vanilla's AttackInRange drag handling (position parameter 1).
+                        menu.orderdrag = { component = pickedordercomponent, order = pickedorder, orderdefid = "AttackInRange", isintermediate = false, isclick = true }
+                    end
+                end
+            end
+        end
+    end
+end

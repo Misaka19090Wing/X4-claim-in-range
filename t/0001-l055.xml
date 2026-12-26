@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/language">
+    <page id="7753190" title="Claim in Range" descr="Claim in Range" voice="no">
+      <t id="1001">Claim in Range</t>
+      <t id="1002">Claims unmanned ships in the selected area using marines. Moves closer to targets that are beyond claim range.</t>
+      <t id="1003">No marine available to claim ships in range.</t>
+      <t id="1004">Unable to launch a claim pod.</t>
+      <t id="1010">Fast Claim mode</t>
+      <t id="1011">On: send claim pods to all unmanned ships in range without waiting, and retry pods that fail to claim after 1 minute. Off: wait for each claim to finish before moving to the next target.</t>
+    </page>
+  </add>
+</diff>

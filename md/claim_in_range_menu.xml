@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mdscript name="ClaimInRangeMenu" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <cues>
+    <cue name="Init">
+      <actions>
+        <do_if value="not global.$ClaimInRangeFastMode?">
+          <set_value name="global.$ClaimInRangeFastMode" exact="0"/>
+        </do_if>
+      </actions>
+    </cue>
+    <cue name="Register_Options" instantiate="true">
+      <conditions>
+        <event_cue_signalled cue="md.Simple_Menu_Options.Reloaded"/>
+      </conditions>
+      <actions>
+        <do_if value="not global.$ClaimInRangeFastMode?">
+          <set_value name="global.$ClaimInRangeFastMode" exact="0"/>
+        </do_if>
+        <signal_cue_instantly
+          cue="md.Simple_Menu_Options.Register_Option"
+          param="table[
+            $category  = {7753190, 1001},
+            $id        = 'claim_in_range_fast_mode',
+            $name      = {7753190, 1010},
+            $mouseover = {7753190, 1011},
+            $default   = 0,
+            $type      = 'button',
+            $callback  = On_Option_Change,
+            ]"/>
+      </actions>
+    </cue>
+    <cue name="On_Option_Change" instantiate="true" namespace="this">
+      <conditions>
+        <event_cue_signalled/>
+      </conditions>
+      <actions>
+        <set_value name="global.$ClaimInRangeFastMode" exact="if (event.param.$value == 1 or event.param.$value == true) then 1 else 0"/>
+      </actions>
+    </cue>
+    <cue name="Add_Interact_Actions" instantiate="true">
+      <conditions>
+        <event_cue_signalled cue="md.Interact_Menu_API.Get_Actions"/>
+      </conditions>
+      <actions>
+        <do_if value="event.param.$selectedplayerships?">
+          <do_if value="typeof event.param.$selectedplayerships == datatype.list">
+            <do_if value="event.param.$selectedplayerships.count == 1">
+              <do_if value="event.param.$hasPlayerShipPilot">
+                <do_if value="event.param.$object?">
+                  <do_if value="event.param.$object.isclass.{class.sector}">
+                    <do_if value="event.param.$offsetcomponent?">
+                      <do_if value="event.param.$offset?">
+                        <signal_cue_instantly
+                          cue="md.Interact_Menu_API.Add_Action"
+                          param="table[
+                            $id        = 'claim_in_range',
+                            $section   = 'selected_orders',
+                            $text      = {7753190, 1001},
+                            $icon      = 'order_claiminrange',
+                            $mouseover = {7753190, 1002},
+                            $callback  = On_ClaimInRange,
+                            ]"/>
+                      </do_if>
+                    </do_if>
+                  </do_if>
+                </do_if>
+              </do_if>
+            </do_if>
+          </do_if>
+        </do_if>
+      </actions>
+    </cue>
+    <cue name="On_ClaimInRange" instantiate="true" namespace="this">
+      <conditions>
+        <event_cue_signalled/>
+      </conditions>
+      <actions>
+        <set_value name="$sector" exact="event.param.$offsetcomponent"/>
+        <set_value name="$pos" exact="event.param.$offset"/>
+        <do_for_each name="$ship" in="event.param.$selectedplayerships">
+          <do_if value="@$ship">
+            <do_if value="$ship.isoperational">
+              <do_if value="$ship.isclass.{class.ship}">
+                <do_if value="$ship.pilot">
+                  <do_if value="$sector?">
+                    <do_if value="$pos?">
+                      <create_order object="$ship" id="'ClaimInRange'">
+                        <param name="destination" value="[$sector, $pos]"/>
+                      </create_order>
+                    </do_if>
+                  </do_if>
+                </do_if>
+              </do_if>
+            </do_if>
+          </do_if>
+        </do_for_each>
+      </actions>
+    </cue>
+  </cues>
+</mdscript>
